@@ -10,6 +10,16 @@ from categories import CATEGORIES, DEFAULT, classify
 ASSUMED_KG_PER_PORTION = 0.5
 SODIUM_MG_PER_G_SALT = 400  # 1 g salt = 400 mg sodium
 
+# WHO daily guidance for adults (used for the "% of daily limit" figures)
+DAILY_SUGAR_G = 50.0
+DAILY_SODIUM_MG = 2000.0
+
+AVOID_GROUPS = [
+    ("high_sugar", "High sugar"),
+    ("high_sodium", "High salt"),
+    ("ultra_processed", "Ultra-processed"),
+]
+
 
 def score_item(name: str, price: float, quantity: float, off: dict | None) -> dict:
     category = classify(name)
@@ -22,6 +32,7 @@ def score_item(name: str, price: float, quantity: float, off: dict | None) -> di
     sugar_g = 0.0
     sodium_mg = 0.0
     nova = None
+    additives: list[str] = list((off or {}).get("additives") or [])
 
     if off:
         sugars = off.get("sugars_100g")
@@ -61,6 +72,25 @@ def score_item(name: str, price: float, quantity: float, off: dict | None) -> di
         "sugar_g": sugar_g,
         "sodium_mg": sodium_mg,
         "nova_group": nova,
+        "additives": additives,
+        "sugar_pct_daily": round(sugar_g / DAILY_SUGAR_G * 100),
+        "sodium_pct_daily": round(sodium_mg / DAILY_SODIUM_MG * 100),
         "health_score": round(max(0.0, min(100.0, health))),
         "flags": flags,
     }
+
+
+def build_avoid(items: list[dict]) -> list[dict]:
+    """Group the items to cut back on, using the flags and additives already computed."""
+    groups = []
+    for flag, label in AVOID_GROUPS:
+        names = [i["name"] for i in items if flag in i["flags"]]
+        if names:
+            groups.append({"flag": flag, "label": label, "items": names})
+    with_additives = [
+        "{} ({})".format(i["name"], ", ".join(i["additives"])) for i in items if i["additives"]
+    ]
+    if with_additives:
+        groups.append({"flag": "additives", "label": "Contains additives", "items": with_additives})
+    return groups
+

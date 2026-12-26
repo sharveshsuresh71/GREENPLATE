@@ -9,7 +9,7 @@ import httpx
 
 from enrich import lookup
 from parser import parse_receipt
-from scoring import ASSUMED_KG_PER_PORTION, score_item
+from scoring import ASSUMED_KG_PER_PORTION, DAILY_SODIUM_MG, DAILY_SUGAR_G, build_avoid, score_item
 from swaps import build_swaps
 
 
@@ -36,6 +36,8 @@ async def run_pipeline(image_bytes: bytes, mime_type: str) -> dict:
         "co2_kg": round(sum(i["co2_kg"] for i in scored), 2),
         "sugar_g": round(sum(i["sugar_g"] for i in scored), 1),
         "sodium_mg": round(sum(i["sodium_mg"] for i in scored), 1),
+        "sugar_pct_daily": round(sum(i["sugar_g"] for i in scored) / DAILY_SUGAR_G * 100),
+        "sodium_pct_daily": round(sum(i["sodium_mg"] for i in scored) / DAILY_SODIUM_MG * 100),
         "ultra_processed_count": sum(1 for i in scored if "ultra_processed" in i["flags"]),
         "avg_health_score": round(sum(i["health_score"] for i in scored) / len(scored)) if scored else None,
     }
@@ -52,13 +54,16 @@ async def run_pipeline(image_bytes: bytes, mime_type: str) -> dict:
         "store": parsed["store"],
         "items": scored,
         "swaps": swaps,
+        "avoid": build_avoid(scored),
         "totals": totals,
         "savings": savings,
         "summary": summary,
         "assumptions": {
             "kg_per_portion": ASSUMED_KG_PER_PORTION,
             "nutrition_per_portion_g": 100,
-            "source": "Open Food Facts (per 100 g) + category CO2 factors (rough averages)",
+            "source": "Open Food Facts (per 100 g, incl. additives) + category CO2 factors (rough averages)",
+            "daily_sugar_g": DAILY_SUGAR_G,
+            "daily_sodium_mg": DAILY_SODIUM_MG,
         },
         "trace": trace,
     }

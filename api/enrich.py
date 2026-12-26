@@ -12,7 +12,7 @@ async def lookup(name: str) -> dict | None:
         "action": "process",
         "json": 1,
         "page_size": 1,
-        "fields": "product_name,nutriments,nova_group,categories_tags",
+        "fields": "product_name,nutriments,nova_group,categories_tags,additives_tags",
     }
     try:
         async with httpx.AsyncClient(timeout=10, headers=HEADERS) as client:
@@ -32,4 +32,6 @@ async def lookup(name: str) -> dict | None:
         "sugars_100g": nut.get("sugars_100g"),
         "salt_100g": nut.get("salt_100g"),
         "nova_group": p.get("nova_group"),
+        # OFF codes look like "en:e330"; show them as "E330"
+        "additives": [a.split(":", 1)[-1].upper() for a in (p.get("additives_tags") or [])],
     }

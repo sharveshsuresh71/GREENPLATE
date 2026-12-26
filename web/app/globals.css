@@ -433,3 +433,8 @@ table.mini th { color: var(--dim); font-weight: 400; font-size: 12px; }
 @media (max-width: 599px) {
   .receipts details > *:not(summary) { margin-left: 0; }
 }
+
+/* per-item detail, daily limits and what to avoid */
+.daily { margin: 0 0 10px; color: var(--dim); }
+.tag-line { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
+.avoid h3 { font-size: 14px; font-weight: 600; margin: 12px 0 6px; }

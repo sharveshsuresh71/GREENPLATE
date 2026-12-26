@@ -9,18 +9,33 @@ const ACCEPTED = ["image/jpeg", "image/png", "image/webp"];
 const MAX_PHOTOS = 30;
 const SCAN_STEPS = ["Reading receipt", "Looking up products", "Scoring basket", "Finding swaps"];
 
-type Item = { name: string; price: number; category: string; co2_kg: number; sugar_g: number; health_score: number; flags: string[] };
+type Item = {
+  name: string; price: number; category: string; co2_kg: number; sugar_g: number; sodium_mg: number;
+  health_score: number; flags: string[]; nova_group: number | null; additives: string[];
+  sugar_pct_daily: number; sodium_pct_daily: number;
+};
 type Swap = { from: string; to: string; price_delta: number; co2_saved_kg: number; sugar_g_saved: number };
 type Result = {
   basket_id: string;
   store: string | null;
   items: Item[];
   swaps: Swap[];
-  totals: { total_price: number; co2_kg: number; avg_health_score: number | null; ultra_processed_count: number };
+  totals: {
+    total_price: number; co2_kg: number; sugar_g: number; sodium_mg: number; avg_health_score: number | null;
+    ultra_processed_count: number; sugar_pct_daily: number; sodium_pct_daily: number;
+  };
   savings: { co2_saved_kg: number; sugar_g_saved: number; price_delta: number };
+  avoid: { flag: string; label: string; items: string[] }[];
   summary: string;
 };
 type Weekly = { baskets: number; co2_saved_kg: number; sugar_g_saved: number; price_delta: number };
+
+const FLAG_LABELS: Record<string, string> = {
+  high_sugar: "high sugar",
+  high_sodium: "high salt",
+  ultra_processed: "ultra-processed",
+  no_nutrition_data: "no nutrition data",
+};
 
 function tone(score: number | null | undefined): "good" | "mid" | "bad" | "none" {
   if (score == null) return "none";
@@ -316,7 +331,7 @@ export default function Home() {
                 <div><b>{totals.items}</b><span>items</span></div>
                 <div><b>{totals.price}</b><span>total spent</span></div>
                 <div><b>{totals.co2}</b><span>kg CO₂</span></div>
-                <div className="accent"><b>−{totals.saved}</b><span>kg CO₂ saveable</span></div>
+                <div className="accent"><b>−{totals.saved}</b><span>kg CO₂ potential savings</span></div>
               </div>
             </div>
 
@@ -337,16 +352,33 @@ export default function Home() {
                         </span>
                       </summary>
                       <p className="muted small r-sum">{e.result!.summary}</p>
+                      <div className="daily small">
+                        <b>{e.result!.totals.sugar_pct_daily}%</b> of daily sugar (WHO 50 g) ·{" "}
+                        <b>{e.result!.totals.sodium_pct_daily}%</b> of daily sodium (2,000 mg)
+                      </div>
                       <table className="mini">
-                        <thead><tr><th>Item</th><th>Price</th><th>Health</th><th>CO₂ kg</th></tr></thead>
+                        <thead><tr><th>Item</th><th>Price</th><th>Health</th><th>Sugar</th><th>Sodium</th><th>NOVA</th><th>CO₂ kg</th></tr></thead>
                         <tbody>
-                          {e.result!.items.map((i, idx) => (
-                            <tr key={idx}>
-                              <td>{i.name}</td><td>{i.price}</td>
-                              <td><span className={`chip chip-${tone(i.health_score)}`}>{i.health_score}</span></td>
-                              <td>{i.co2_kg}</td>
-                            </tr>
-                          ))}
+                          {e.result!.items.map((i, idx) => {
+                            const notes = [
+                              ...i.flags.map((fl) => FLAG_LABELS[fl] ?? fl),
+                              ...(i.additives.length ? [`${i.additives.length} additive${i.additives.length === 1 ? "" : "s"}`] : []),
+                            ];
+                            return (
+                              <tr key={idx}>
+                                <td>
+                                  {i.name}
+                                  {notes.length > 0 && <small className="tag-line">{notes.join(" · ")}</small>}
+                                </td>
+                                <td>{i.price}</td>
+                                <td><span className={`chip chip-${tone(i.health_score)}`}>{i.health_score}</span></td>
+                                <td>{i.sugar_pct_daily}%</td>
+                                <td>{i.sodium_pct_daily}%</td>
+                                <td>{i.nova_group ?? "–"}</td>
+                                <td>{i.co2_kg}</td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                       {e.result!.swaps.length > 0 && (
@@ -356,11 +388,21 @@ export default function Home() {
                           ))}
                         </ul>
                       )}
+                      {e.result!.avoid.length > 0 && (
+                        <div className="avoid">
+                          <h3>What to avoid</h3>
+                          <ul className="swap-lines">
+                            {e.result!.avoid.map((a, idx) => (
+                              <li key={idx}><b>{a.label}:</b> {a.items.join(", ")}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </details>
                   </li>
                 ))}
               </ul>
-              <p className="muted small">Estimates use Open Food Facts (per 100 g) and rough category CO₂ factors. Not exact.</p>
+              <p className="muted small">Estimates use Open Food Facts (per 100 g) and rough category CO₂ factors. Not exact. Savings come from suggested swaps; food waste is not tracked.</p>
             </div>
           </section>
         )}
