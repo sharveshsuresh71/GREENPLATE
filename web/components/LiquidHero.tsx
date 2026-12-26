@@ -4,18 +4,9 @@ import { useEffect, useRef, useState } from "react";
 
 // Swap these for your own photos. Each needs CORS headers so WebGL can read it.
 export const HERO_PHOTOS = [
-  {
-    src: "https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261221_074548_50dfb81b-caf3-4f79-824c-cf516f42071f.png&w=1050&q=85",
-    alt: "A small figure on a cracked salt flat wearing an enormous pleated cape",
-  },
-  {
-    src: "https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261221_074547_eeab1fd2-eaf5-4a92-ae5f-03829f1a32b6.png&w=1050&q=85",
-    alt: "A black flower folded from pleated fabric",
-  },
-  {
-    src: "https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261221_074546_75f93862-a7f3-41e4-9c46-5a70ae0194f9.png&w=1050&q=85",
-    alt: "Profile portrait of a woman with sculptural braided hair",
-  },
+  { src: "/hero/produce.jpg", alt: "Fresh vegetables and fruit on a market table" },
+  { src: "/hero/basket.jpg", alt: "A shopping basket filled with groceries" },
+  { src: "/hero/receipt.jpg", alt: "A supermarket receipt on a table" },
 ];
 
 const WORD = "greenplate";
@@ -548,8 +539,8 @@ export default function LiquidHero({ onCta }: { onCta: () => void }) {
       </nav>
 
       <div className="t tc fx" style={{ "--i": 0 } as React.CSSProperties}>
-        <p>Score your groceries</p>
-        <p>for a lighter basket</p>
+        <p>Know what is in your basket</p>
+        <p>and what it costs the planet</p>
       </div>
 
       <nav className="t tr" aria-label="Data sources">
@@ -584,7 +575,7 @@ export default function LiquidHero({ onCta }: { onCta: () => void }) {
 
       <div className="contact t fx" style={{ "--i": 11 } as React.CSSProperties}>
         <button className="cta" onClick={onCta}>Scan a receipt</button>
-        <p className="ready-line">Upload a photo to score your basket</p>
+        <p className="ready-line">Upload a receipt photo to score your basket</p>
       </div>
     </section>
   );
