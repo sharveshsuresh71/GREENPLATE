@@ -83,7 +83,7 @@ async def _summary(totals: dict, savings: dict) -> str:
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": f"Bearer {key}"},
                 json={
-                    "model": os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
+                    "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
                     "messages": [{"role": "user", "content": prompt}],
                     "max_tokens": 80,
                     "temperature": 0.3,

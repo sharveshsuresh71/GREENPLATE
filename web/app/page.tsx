@@ -46,6 +46,65 @@ function ScoreRing({ value }: { value: number | null }) {
   );
 }
 
+function CameraCapture({ onCapture, onClose }: { onCapture: (f: File) => void; onClose: () => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+    navigator.mediaDevices
+      ?.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 } }, audio: false })
+      .then((s) => {
+        if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
+        stream = s;
+        if (videoRef.current) {
+          videoRef.current.srcObject = s;
+          videoRef.current.play().catch(() => {});
+        }
+      })
+      .catch(() => setErr("Camera unavailable. Allow camera access, or upload a photo instead."));
+    return () => {
+      cancelled = true;
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  function snap() {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth) return;
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth;
+    c.height = v.videoHeight;
+    c.getContext("2d")?.drawImage(v, 0, 0);
+    c.toBlob(
+      (b) => { if (b) onCapture(new File([b], "receipt.jpg", { type: "image/jpeg" })); },
+      "image/jpeg",
+      0.92,
+    );
+  }
+
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label="Scan receipt with camera" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <b>Point the camera at the receipt</b>
+          <button className="btn ghost small" onClick={onClose}>Close</button>
+        </div>
+        {err ? (
+          <p className="error">{err}</p>
+        ) : (
+          <video ref={videoRef} className="cam" playsInline muted autoPlay />
+        )}
+        <div className="actions">
+          <button className="btn primary" onClick={snap} disabled={!!err}>Capture</button>
+        </div>
+        <p className="muted small">Keep the receipt flat, in good light, and fill the frame.</p>
+      </div>
+    </div>
+  );
+}
+
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -58,6 +117,7 @@ export default function Home() {
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [weekly, setWeekly] = useState<Weekly | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [camOpen, setCamOpen] = useState(false);
 
   useEffect(() => {
     fetch(`${API_URL}/health`).then((r) => setApiOnline(r.ok)).catch(() => setApiOnline(false));
@@ -151,6 +211,9 @@ export default function Home() {
             </label>
 
             <div className="actions">
+              {!loading && (
+                <button className="btn ghost" onClick={() => setCamOpen(true)}>Use camera</button>
+              )}
               {preview && !loading && (
                 <button className="btn ghost" onClick={() => inputRef.current?.click()}>Change photo</button>
               )}
@@ -279,6 +342,13 @@ export default function Home() {
           </span>
         </footer>
       </div>
+
+      {camOpen && (
+        <CameraCapture
+          onClose={() => setCamOpen(false)}
+          onCapture={(f) => { setCamOpen(false); choose(f); }}
+        />
+      )}
     </main>
   );
 }
