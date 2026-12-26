@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import LiquidHero from "../components/LiquidHero";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 const MAX_MB = 8;
@@ -20,7 +21,7 @@ type Result = {
 };
 type Weekly = { baskets: number; co2_saved_kg: number; sugar_g_saved: number; price_delta: number };
 
-function healthTone(score: number | null | undefined): "good" | "mid" | "bad" | "none" {
+function tone(score: number | null | undefined): "good" | "mid" | "bad" | "none" {
   if (score == null) return "none";
   if (score >= 70) return "good";
   if (score >= 40) return "mid";
@@ -31,16 +32,11 @@ function ScoreRing({ value }: { value: number | null }) {
   const r = 52;
   const c = 2 * Math.PI * r;
   const v = value ?? 0;
-  const tone = healthTone(value);
   return (
-    <div className={`ring ring-${tone}`} role="img" aria-label={`Health score ${value ?? "unknown"} out of 100`}>
+    <div className="ring" role="img" aria-label={`Health score ${value ?? "unknown"} out of 100`}>
       <svg viewBox="0 0 120 120">
         <circle cx="60" cy="60" r={r} className="ring-track" />
-        <circle
-          cx="60" cy="60" r={r} className="ring-fill"
-          strokeDasharray={c}
-          strokeDashoffset={c - (v / 100) * c}
-        />
+        <circle cx="60" cy="60" r={r} className="ring-fill" strokeDasharray={c} strokeDashoffset={c - (v / 100) * c} />
       </svg>
       <div className="ring-label">
         <b>{value ?? "–"}</b>
@@ -63,13 +59,11 @@ export default function Home() {
   const [weekly, setWeekly] = useState<Weekly | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // API status + weekly impact
   useEffect(() => {
     fetch(`${API_URL}/health`).then((r) => setApiOnline(r.ok)).catch(() => setApiOnline(false));
     fetch(`${API_URL}/impact/weekly`).then((r) => (r.ok ? r.json() : null)).then((d) => d && setWeekly(d)).catch(() => {});
   }, []);
 
-  // Cycle progress labels while scanning
   useEffect(() => {
     if (!loading) return;
     setStep(0);
@@ -77,7 +71,6 @@ export default function Home() {
     return () => clearInterval(t);
   }, [loading]);
 
-  // Free the object URL when the preview changes
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
   function choose(f: File | null) {
@@ -111,42 +104,27 @@ export default function Home() {
     }
   }
 
+  function openPicker() {
+    document.getElementById("scan")?.scrollIntoView({ behavior: "smooth" });
+    setTimeout(() => inputRef.current?.click(), 450);
+  }
+
   const visibleItems = useMemo(() => {
     if (!result) return [];
     return filter === "flagged"
-      ? result.items.filter((i) => i.flags.length > 0 || healthTone(i.health_score) === "bad")
+      ? result.items.filter((i) => i.flags.length > 0 || tone(i.health_score) === "bad")
       : result.items;
   }, [result, filter]);
 
   return (
-    <>
-      <div className="bg-orbs" aria-hidden="true"><span /><span /></div>
+    <main id="top">
+      <LiquidHero onCta={openPicker} />
 
-      <header className="topbar">
-        <a className="brand" href="#top">
-          <span className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M12 2c.7 6 5 10.3 10 11-5 .7-9.3 5-10 11-.7-6-5-10.3-10-11 5-.7 9.3-5 10-11z" /></svg>
-          </span>
-          GreenPlate
-        </a>
-        <nav className="topnav">
-          <a href="#how">How it works</a>
-          <a href="#impact">Impact</a>
-          <span className={`status ${apiOnline === null ? "" : apiOnline ? "ok" : "down"}`}>
-            <i /> {apiOnline === null ? "Checking API" : apiOnline ? "API online" : "API offline"}
-          </span>
-        </nav>
-      </header>
-
-      <main id="top" className="container">
-        <section className="hero">
-          <p className="eyebrow">Eat well · spend smart · leave less carbon</p>
-          <h1>Your grocery receipt, <span className="grad">scored for health and carbon.</span></h1>
-          <p className="lead">
-            Upload a photo of your receipt. GreenPlate scores every item for sugar, sodium and ultra-processing, estimates its CO₂, and suggests same-or-cheaper swaps.
-          </p>
-
-          <div className="scanner glass">
+      <div className="page">
+        <section id="scan" className="scan-section">
+          <p className="eyebrow">01 · Scan</p>
+          <h2>Add your receipt</h2>
+          <div className="scanner">
             <label
               className={`drop ${dragging ? "dragging" : ""} ${preview ? "has-image" : ""}`}
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
@@ -155,6 +133,7 @@ export default function Home() {
             >
               <input
                 ref={inputRef}
+                id="file-input"
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 capture="environment"
@@ -165,7 +144,6 @@ export default function Home() {
                 <img src={preview} alt="Receipt preview" />
               ) : (
                 <span className="drop-empty">
-                  <span className="drop-icon" aria-hidden="true">⤒</span>
                   <b>Drop a receipt here</b>
                   <small>or click to choose · JPEG, PNG, WebP · up to {MAX_MB} MB</small>
                 </span>
@@ -184,7 +162,7 @@ export default function Home() {
             {loading && (
               <div className="progress" aria-live="polite">
                 <div className="bar"><span /></div>
-                <p>{SCAN_STEPS[step]}… first request after a quiet spell can take a minute.</p>
+                <p>{SCAN_STEPS[step]}… the first request after a quiet spell can take a minute.</p>
               </div>
             )}
             {error && <p className="error" role="alert">{error}</p>}
@@ -197,7 +175,7 @@ export default function Home() {
             ["02", "Score", "Health and carbon per product, from Open Food Facts nutrition data."],
             ["03", "Swap", "Same-or-cheaper alternatives that cut sugar and CO₂ in your basket."],
           ].map(([n, t, d]) => (
-            <article className="step glass" key={n}>
+            <article className="step" key={n}>
               <span className="step-n">{n}</span>
               <h3>{t}</h3>
               <p>{d}</p>
@@ -207,12 +185,12 @@ export default function Home() {
 
         {result && (
           <section id="results" className="results" aria-live="polite">
-            <div className="summary glass">
+            <div className="card summary">
               <div className="summary-head">
                 <div>
                   <p className="eyebrow">Basket report</p>
                   <h2>{result.store ?? "Your basket"}</h2>
-                  <p className="summary-text">{result.summary}</p>
+                  <p className="muted">{result.summary}</p>
                 </div>
                 <ScoreRing value={result.totals.avg_health_score} />
               </div>
@@ -224,7 +202,7 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="glass">
+            <div className="card">
               <div className="card-head">
                 <h2>Items <small>{result.items.length}</small></h2>
                 <div className="seg" role="group" aria-label="Filter items">
@@ -240,7 +218,7 @@ export default function Home() {
                       <small>{i.category}{i.flags.length ? ` · ${i.flags.join(", ").replace(/_/g, " ")}` : ""}</small>
                     </div>
                     <span className="item-price">{i.price}</span>
-                    <span className={`chip chip-${healthTone(i.health_score)}`}>{i.health_score}</span>
+                    <span className={`chip chip-${tone(i.health_score)}`}>{i.health_score}</span>
                     <span className="item-co2">{i.co2_kg} kg</span>
                   </li>
                 ))}
@@ -248,7 +226,7 @@ export default function Home() {
               </ul>
             </div>
 
-            <div className="glass">
+            <div className="card" id="swaps">
               <h2>Swaps</h2>
               {result.swaps.length === 0 ? (
                 <p className="muted">No same-or-cheaper swaps found for this basket.</p>
@@ -258,9 +236,9 @@ export default function Home() {
                     <article className="swap" key={idx}>
                       <div className="swap-pair"><span>{s.from}</span><i aria-hidden="true">→</i><span>{s.to}</span></div>
                       <div className="swap-meta">
-                        <span className="pill-green">−{s.co2_saved_kg} kg CO₂</span>
-                        <span className="pill-blue">−{s.sugar_g_saved} g sugar</span>
-                        <span className="pill-muted">{s.price_delta > 0 ? "+" : ""}{s.price_delta} price</span>
+                        <span className="pill">−{s.co2_saved_kg} kg CO₂</span>
+                        <span className="pill">−{s.sugar_g_saved} g sugar</span>
+                        <span className="pill muted-pill">{s.price_delta > 0 ? "+" : ""}{s.price_delta} price</span>
                       </div>
                     </article>
                   ))}
@@ -273,7 +251,15 @@ export default function Home() {
           </section>
         )}
 
-        <section id="impact" className="impact glass">
+        <section id="scoring" className="scoring card">
+          <p className="eyebrow">How we score</p>
+          <p className="muted">
+            Health scores weigh sugar, sodium, fibre and ultra-processing. Carbon uses rough category factors per item.
+            Both are estimates, meant to compare options, not to judge a basket.
+          </p>
+        </section>
+
+        <section id="impact" className="impact card">
           <div>
             <p className="eyebrow">Last 7 days</p>
             <h2>Community impact</h2>
@@ -281,16 +267,18 @@ export default function Home() {
           </div>
           <div className="stats">
             <div><b>{weekly?.baskets ?? "–"}</b><span>baskets</span></div>
-            <div><b>{weekly?.co2_saved_kg ?? "–"}</b><span>kg CO₂ saveable</span></div>
+            <div><b>{weekly?.co2_saved_kg ?? "–"}</b><span>kg CO₂</span></div>
             <div><b>{weekly?.sugar_g_saved ?? "–"}</b><span>g sugar</span></div>
           </div>
         </section>
 
         <footer className="footer">
           <span>GreenPlate · scores are estimates</span>
-          <span>Open Food Facts · Groq · Gemini</span>
+          <span className={`status ${apiOnline === null ? "" : apiOnline ? "ok" : "down"}`}>
+            {apiOnline === null ? "Checking API" : apiOnline ? "API online" : "API offline"}
+          </span>
         </footer>
-      </main>
-    </>
+      </div>
+    </main>
   );
 }
