@@ -326,3 +326,78 @@ section { scroll-margin-top: 24px; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .cam { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #111; transform: none; }
 .btn.small { flex: 0 0 auto; height: 36px; padding: 0 14px; font-size: 14px; }
+
+/* ---------- Phone layout (portrait, under 600px wide) ---------- */
+@media (max-width: 599px) and (orientation: portrait) {
+  .hero {
+    --u: min(calc(100vw / 390), calc(100svh / 844));
+    height: max(100svh, 720px);
+  }
+
+  /* photos in a zigzag: cape top left, flower mid right, portrait bottom left */
+  .hero .photos {
+    position: absolute; inset: 0; left: 0; top: 0; transform: none; gap: 0; display: block;
+  }
+  .hero .photo { position: absolute; width: 41vw; height: 52vw; }
+  .hero .photo:nth-child(1) { left: 5vw; top: 120px; }
+  .hero .photo:nth-child(2) { right: 5vw; top: calc(120px + 26vw); }
+  .hero .photo:nth-child(3) { left: 5vw; top: calc(120px + 52vw + 18px); }
+
+  /* wordmark centred across the zigzag */
+  .hero .wm {
+    top: calc(120px + 52vw);
+    font-size: min(17vw, calc(52vw * 0.72));
+  }
+
+  /* guides centred on the wordmark */
+  .hero .guides {
+    width: calc(100vw * 1440 / 880);
+    height: calc(100vw * 900 / 880);
+    top: calc(120px + 52vw);
+  }
+
+  /* small text */
+  .hero .t { font-size: 12.5px; line-height: 16px; }
+  .hero .tc { display: none; }
+  .hero .tl { left: 5vw; top: 18px; }
+  .hero .tr { right: 5vw; top: 18px; }
+  .hero .bl, .hero .br { bottom: 18px; font-size: 11px; }
+  .hero .bl { left: 5vw; }
+  .hero .br { right: 5vw; }
+
+  /* link list, 58vw wide, rows of 24px */
+  .hero .list {
+    left: 5vw; top: auto; bottom: 150px; width: 58vw;
+  }
+  .hero .list a { height: 24px; font-size: 12.5px; }
+  .hero .list a svg { width: 9px; height: 9px; flex-basis: 9px; }
+
+  /* contact */
+  .hero .contact { bottom: 56px; }
+  .hero .cta { font-size: 30px; }
+  .hero .ready-line { font-size: 12.5px; line-height: 18px; }
+
+  /* the rest of the page */
+  .page { padding: 40px 16px 48px; gap: 16px; }
+  .page h2 { font-size: 22px; }
+  .card, .scan-section, .how .step, .scoring, .impact { padding: 18px; }
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .stats b { font-size: 20px; }
+  .how { grid-template-columns: 1fr; }
+  .items li { grid-template-columns: 1fr 54px 46px; font-size: 14px; }
+  .item-co2 { display: none; }
+  .actions { flex-direction: column; }
+  .btn.ghost { width: 100%; }
+  .btn { height: 52px; font-size: 16px; }
+  .drop { aspect-ratio: 4 / 3; }
+  .summary-head { flex-direction: column-reverse; align-items: flex-start; }
+  .ring { width: 120px; height: 120px; }
+  .footer { flex-direction: column; align-items: flex-start; }
+  .modal-card { padding: 14px; }
+}
+
+/* small phones: keep the zigzag but tighten the hero spacing */
+@media (max-width: 360px) and (orientation: portrait) {
+  .hero .list a { font-size: 11.5px; }
+  .hero .cta { font-size: 26px; }
+}
