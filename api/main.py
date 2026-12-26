@@ -1,3 +1,4 @@
+import logging
 import os
 import uuid
 
@@ -7,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from agent import run_pipeline
 from storage import load_basket, recent_baskets, save_basket
 
+logger = logging.getLogger("greenplate")
 app = FastAPI(title="GreenPlate API")
 
 origins = [o.strip() for o in os.getenv("CORS_ORIGIN", "http://localhost:3000").split(",") if o.strip()]
@@ -24,8 +26,14 @@ ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 @app.get("/health")
 def health():
+    db_ok = True
+    try:
+        recent_baskets(days=1)
+    except Exception:
+        db_ok = False
     return {
         "status": "ok",
+        "database_ok": db_ok,
         "groq_key_set": bool(os.getenv("GROQ_API_KEY")),
         "gemini_key_set": bool(os.getenv("GEMINI_API_KEY")),
         "database_set": bool(os.getenv("DATABASE_URL")),
@@ -52,7 +60,10 @@ async def scan(file: UploadFile = File(...)):
 
     basket_id = str(uuid.uuid4())
     result["basket_id"] = basket_id
-    save_basket(basket_id, result)
+    try:
+        save_basket(basket_id, result)
+    except Exception:  # still return the report if the database is unavailable
+        logger.exception("could not save basket %s", basket_id)
     return result
 
 
@@ -74,7 +85,11 @@ def get_swaps(basket_id: str):
 
 @app.get("/impact/weekly")
 def weekly_impact():
-    baskets = recent_baskets(days=7)
+    try:
+        baskets = recent_baskets(days=7)
+    except Exception:  # database down or misconfigured: return zeros instead of a 500 (which breaks CORS)
+        logger.exception("weekly impact: database unavailable")
+        baskets = []
     return {
         "baskets": len(baskets),
         "co2_saved_kg": round(sum(b["savings"]["co2_saved_kg"] for b in baskets), 2),
