@@ -1,14 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import Lenis from "lenis";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 const MAX_MB = 8;
-const HERO_VIDEO =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261205_061330_6f7ef758-7bc7-48b9-a65e-31c47deb6927.mp4";
-const HERO_POSTER =
-  "https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261205_061154_818fb339-eea3-4c90-abc3-5274eb8ef6c2.png&w=1080&q=85";
+const ACCEPTED = ["image/jpeg", "image/png", "image/webp"];
+const SCAN_STEPS = ["Reading receipt", "Looking up products", "Scoring basket", "Finding swaps"];
 
 type Item = { name: string; price: number; category: string; co2_kg: number; sugar_g: number; health_score: number; flags: string[] };
 type Swap = { from: string; to: string; price_delta: number; co2_saved_kg: number; sugar_g_saved: number };
@@ -21,102 +18,74 @@ type Result = {
   savings: { co2_saved_kg: number; sugar_g_saved: number; price_delta: number };
   summary: string;
 };
+type Weekly = { baskets: number; co2_saved_kg: number; sugar_g_saved: number; price_delta: number };
 
-const PARTNERS = [
-  { name: "Open Food Facts", mark: <path d="M22 4c-6 4-10 9-10 16 0 3 1 5 2 6 1-6 5-11 10-14-5 4-7 8-7 12 0 0 0 1 0 1 6-2 13-7 13-17 0-1-1-3-3-4z" /> },
-  { name: "Google Gemini", mark: <path d="M22 4c.9 9.1 8.9 17.1 18 18-9.1.9-17.1 8.9-18 18-.9-9.1-8.9-17.1-18-18 9.1-.9 17.1-8.9 18-18z" /> },
-  { name: "Groq", mark: <><circle cx="22" cy="22" r="14" /><path d="M22 14v8h8" /></> },
-  { name: "Render", mark: <><rect x="6" y="6" width="32" height="10" rx="3" /><rect x="6" y="20" width="32" height="10" rx="3" /><rect x="6" y="34" width="32" height="6" rx="3" /></> },
-  { name: "Vercel", mark: <path d="M22 6 40 38H4z" /> },
-];
+function healthTone(score: number | null | undefined): "good" | "mid" | "bad" | "none" {
+  if (score == null) return "none";
+  if (score >= 70) return "good";
+  if (score >= 40) return "mid";
+  return "bad";
+}
 
-const SERVICES = [
-  { n: "/01", title: "Scan", text: "Snap a receipt. We read every food item in seconds." },
-  { n: "/02", title: "Score", text: "Health and carbon scores for each product, from Open Food Facts data." },
-  { n: "/03", title: "Swap", text: "Same-or-cheaper swaps that cut sugar and CO₂ for your basket." },
-];
-
-const ICONS = [
-  // scan: receipt with lines
-  <svg key="s" viewBox="0 0 80 80" fill="none" stroke="#c4c1fb" strokeWidth="3" strokeLinecap="round"><path d="M22 10h36v60l-6-4-6 4-6-4-6 4-6-4-6 4z" /><path d="M30 26h20M30 36h20M30 46h14" /></svg>,
-  // score: leaf
-  <svg key="c" viewBox="0 0 80 80" fill="none" stroke="#c4c1fb" strokeWidth="3" strokeLinecap="round"><path d="M18 62C18 34 34 18 62 18c0 28-16 44-44 44z" /><path d="M18 62 46 34" /></svg>,
-  // swap: two arrows
-  <svg key="w" viewBox="0 0 80 80" fill="none" stroke="#c4c1fb" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M14 28h46l-10-10M66 52H20l10 10" /></svg>,
-];
+function ScoreRing({ value }: { value: number | null }) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  const v = value ?? 0;
+  const tone = healthTone(value);
+  return (
+    <div className={`ring ring-${tone}`} role="img" aria-label={`Health score ${value ?? "unknown"} out of 100`}>
+      <svg viewBox="0 0 120 120">
+        <circle cx="60" cy="60" r={r} className="ring-track" />
+        <circle
+          cx="60" cy="60" r={r} className="ring-fill"
+          strokeDasharray={c}
+          strokeDashoffset={c - (v / 100) * c}
+        />
+      </svg>
+      <div className="ring-label">
+        <b>{value ?? "–"}</b>
+        <span>health</span>
+      </div>
+    </div>
+  );
+}
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [step, setStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
-  const [crazy, setCrazy] = useState<"on" | "off">("on");
-  const trackRef = useRef<HTMLDivElement>(null);
-  const heroRef = useRef<HTMLVideoElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [filter, setFilter] = useState<"all" | "flagged">("all");
+  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [weekly, setWeekly] = useState<Weekly | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  // Smooth scroll (Lenis) with one rAF loop
+  // API status + weekly impact
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const lenis = new Lenis({ lerp: 0.067, wheelMultiplier: 1, smoothWheel: true, autoRaf: false } as ConstructorParameters<typeof Lenis>[0]);
-    let raf = 0;
-    const loop = (t: number) => {
-      lenis.raf(t);
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => {
-      cancelAnimationFrame(raf);
-      lenis.destroy();
-    };
+    fetch(`${API_URL}/health`).then((r) => setApiOnline(r.ok)).catch(() => setApiOnline(false));
+    fetch(`${API_URL}/impact/weekly`).then((r) => (r.ok ? r.json() : null)).then((d) => d && setWeekly(d)).catch(() => {});
   }, []);
 
-  // Partners marquee: constant 90px/s, wraps seamlessly
+  // Cycle progress labels while scanning
   useEffect(() => {
-    const track = trackRef.current;
-    if (!track) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) return;
-    let x = 0;
-    let last = performance.now();
-    let raf = 0;
-    const setWidth = () => track.scrollWidth / 4; // 4 identical sets
-    const step = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      x -= 90 * dt;
-      const w = setWidth();
-      if (w > 0 && -x >= w) x += w;
-      track.style.transform = `translate3d(${x}px,0,0)`;
-      raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    if (!loading) return;
+    setStep(0);
+    const t = setInterval(() => setStep((s) => Math.min(s + 1, SCAN_STEPS.length - 1)), 4000);
+    return () => clearInterval(t);
+  }, [loading]);
 
-  // Hero video: play, and crossfade back to start at the loop seam
-  useEffect(() => {
-    const v = heroRef.current;
-    if (!v) return;
-    v.playbackRate = 1.04;
-    const tryPlay = () => v.play().catch(() => {});
-    v.addEventListener("ended", () => { v.currentTime = 0; tryPlay(); });
-    tryPlay();
-  }, []);
+  // Free the object URL when the preview changes
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
-  function onPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0] ?? null;
+  function choose(f: File | null) {
     setError(null);
     setResult(null);
     if (!f) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(f.type)) {
-      setError("Please choose a JPEG, PNG or WebP photo.");
-      return;
-    }
-    if (f.size > MAX_MB * 1024 * 1024) {
-      setError(`Photo must be under ${MAX_MB} MB.`);
-      return;
-    }
+    if (!ACCEPTED.includes(f.type)) return setError("Please choose a JPEG, PNG or WebP photo.");
+    if (f.size > MAX_MB * 1024 * 1024) return setError(`Photo must be under ${MAX_MB} MB.`);
     setFile(f);
     setPreview(URL.createObjectURL(f));
   }
@@ -134,7 +103,7 @@ export default function Home() {
         throw new Error(data.detail ?? `Server error ${res.status}`);
       }
       setResult(await res.json());
-      document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
+      setTimeout(() => document.getElementById("results")?.scrollIntoView({ behavior: "smooth" }), 50);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -142,176 +111,186 @@ export default function Home() {
     }
   }
 
+  const visibleItems = useMemo(() => {
+    if (!result) return [];
+    return filter === "flagged"
+      ? result.items.filter((i) => i.flags.length > 0 || healthTone(i.health_score) === "bad")
+      : result.items;
+  }, [result, filter]);
+
   return (
     <>
-      <header className="frame" id="top">
-        <div className="stage">
-          <video ref={heroRef} className="hero-video" src={HERO_VIDEO} poster={HERO_POSTER} muted playsInline preload="auto" aria-hidden="true" />
-          <div className="tab-logo" />
-          <div className="tab-right" />
+      <div className="bg-orbs" aria-hidden="true"><span /><span /></div>
 
-          <a className="logo" href="#top">
-            <span className="logo-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M12 1.5c.6 5.6 4.9 9.9 10.5 10.5-5.6.6-9.9 4.9-10.5 10.5C11.4 16.9 7.1 12.6 1.5 12 7.1 11.4 11.4 7.1 12 1.5z" /></svg>
-            </span>
-            GREENPLATE
-          </a>
-
-          <nav className="nav" aria-label="Main">
-            <a href="#services">Services</a>
-            <a href="#top">Pricing</a>
-            <a href="#partners">About</a>
-            <a href="#contact">Contact us</a>
-          </nav>
-
-          <div className="right-pills">
-            <button className="pill pill-outline">English
-              <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="#fff" strokeWidth="1.4"><path d="M2 3.5l3 3 3-3" /></svg>
-            </button>
-            <a className="pill pill-connect" href="#contact">
-              <span className="pill-dot"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg></span>
-              Let&apos;s Connect
-            </a>
-          </div>
-
-          <section className="upload" aria-label="Upload receipt">
-            <label className="drop">
-              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={onPick} hidden />
-              {preview ? <img src={preview} alt="Receipt preview" /> : <span>Choose a receipt photo</span>}
-            </label>
-            <button className="scan-btn" onClick={onScan} disabled={!file || loading}>
-              {loading ? "Scanning… (first request can take a minute)" : "Scan receipt"}
-            </button>
-            {error && <p className="upload-error">{error}</p>}
-          </section>
-
-          <div className="hero-copy">
-            <h1 aria-label="Eat well, spend smart.">
-              <span style={{ display: "block" }}>Eat well,</span>
-              <span className="row">
-                spend smart.
-              </span>
-            </h1>
-            <p className="lead">
-              GreenPlate reads your grocery receipt, scores your basket for sugar, sodium, ultra-processing and carbon, then suggests cheaper, greener swaps.
-            </p>
-            <a className="cta" href="#services">
-              <span className="arrow-circle"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg></span>
-              How it works
-            </a>
-          </div>
-
-          <div className="score-badge" role="group" aria-label="Crazy mode">
-            Crazy mode{" "}
-            <button aria-pressed={crazy === "on"} onClick={() => setCrazy("on")} className="pill pill-outline" style={{ height: 36, padding: "0 16px", marginLeft: 8, background: crazy === "on" ? "var(--lilac)" : "transparent", color: crazy === "on" ? "var(--ink)" : "#fff" }}>On</button>{" "}
-            <button aria-pressed={crazy === "off"} onClick={() => setCrazy("off")} className="pill pill-outline" style={{ height: 36, padding: "0 16px", background: crazy === "off" ? "var(--lilac)" : "transparent", color: crazy === "off" ? "var(--ink)" : "#fff" }}>Off</button>
-          </div>
-        </div>
+      <header className="topbar">
+        <a className="brand" href="#top">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 2c.7 6 5 10.3 10 11-5 .7-9.3 5-10 11-.7-6-5-10.3-10-11 5-.7 9.3-5 10-11z" /></svg>
+          </span>
+          GreenPlate
+        </a>
+        <nav className="topnav">
+          <a href="#how">How it works</a>
+          <a href="#impact">Impact</a>
+          <span className={`status ${apiOnline === null ? "" : apiOnline ? "ok" : "down"}`}>
+            <i /> {apiOnline === null ? "Checking API" : apiOnline ? "API online" : "API offline"}
+          </span>
+        </nav>
       </header>
 
-      <section className="panel panel-partners" id="partners">
-        <div className="panel-title"><h2>Built with</h2></div>
-        <div className="hair" style={{ position: "absolute", left: 66, right: 67, top: 187 }} />
-        <p className="panel-p" style={{ position: "absolute", left: 66, top: 213 }}>
-          We use open food data and fast AI models to make healthy, low-carbon shopping simple, transparent and affordable.
-        </p>
-        <a className="link-white" href="#contact" style={{ position: "absolute", left: 66, top: 343 }} id="contact">
-          <span className="arrow-circle"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg></span>
-          Contact Us
-        </a>
-        <div className="marquee">
-          <div className="marquee-track" ref={trackRef}>
-            {[0, 1, 2, 3].map((set) =>
-              PARTNERS.map((p) => (
-                <div className="logo-card" key={`${set}-${p.name}`} aria-hidden={set > 0 ? true : undefined}>
-                  <svg viewBox="0 0 44 44" aria-hidden="true">{p.mark}</svg>
-                  <span>{p.name}</span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </section>
+      <main id="top" className="container">
+        <section className="hero">
+          <p className="eyebrow">Eat well · spend smart · leave less carbon</p>
+          <h1>Your grocery receipt, <span className="grad">scored for health and carbon.</span></h1>
+          <p className="lead">
+            Upload a photo of your receipt. GreenPlate scores every item for sugar, sodium and ultra-processing, estimates its CO₂, and suggests same-or-cheaper swaps.
+          </p>
 
-      <section className="panel panel-services" id="services">
-        <div className="services-head">
-          <div className="panel-title"><h2>How can GreenPlate help?</h2></div>
-          <div className="hair" />
-          <p className="panel-p">From a photo to a healthier, greener basket in three steps. No accounts needed to try it.</p>
-          <a className="link-white" href="#services">
-            <span className="arrow-circle"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg></span>
-            Services
-          </a>
-        </div>
-        <div className="cards">
-          {SERVICES.map((s, i) => (
-            <article
-              className="card"
-              tabIndex={0}
-              key={s.n}
-              onClick={(e) => e.currentTarget.classList.toggle("on")}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  e.currentTarget.classList.toggle("on");
-                }
-              }}
+          <div className="scanner glass">
+            <label
+              className={`drop ${dragging ? "dragging" : ""} ${preview ? "has-image" : ""}`}
+              onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files[0] ?? null); }}
             >
-              <span className="card-num">{s.n}</span>
-              <div className="card-icon" aria-hidden="true">{ICONS[i]}</div>
-              <div className="card-body">
-                <h3>{s.title}</h3>
-                <p>{s.text}</p>
-                <span className="card-more">
-                  Learn more
-                  <span className="dot" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg></span>
+              <input
+                ref={inputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                capture="environment"
+                onChange={(e) => choose(e.target.files?.[0] ?? null)}
+                hidden
+              />
+              {preview ? (
+                <img src={preview} alt="Receipt preview" />
+              ) : (
+                <span className="drop-empty">
+                  <span className="drop-icon" aria-hidden="true">⤒</span>
+                  <b>Drop a receipt here</b>
+                  <small>or click to choose · JPEG, PNG, WebP · up to {MAX_MB} MB</small>
                 </span>
+              )}
+            </label>
+
+            <div className="actions">
+              {preview && !loading && (
+                <button className="btn ghost" onClick={() => inputRef.current?.click()}>Change photo</button>
+              )}
+              <button className="btn primary" onClick={onScan} disabled={!file || loading}>
+                {loading ? "Scanning…" : "Scan receipt"}
+              </button>
+            </div>
+
+            {loading && (
+              <div className="progress" aria-live="polite">
+                <div className="bar"><span /></div>
+                <p>{SCAN_STEPS[step]}… first request after a quiet spell can take a minute.</p>
               </div>
+            )}
+            {error && <p className="error" role="alert">{error}</p>}
+          </div>
+        </section>
+
+        <section id="how" className="how">
+          {[
+            ["01", "Scan", "Snap or upload a receipt. Each food line is read automatically."],
+            ["02", "Score", "Health and carbon per product, from Open Food Facts nutrition data."],
+            ["03", "Swap", "Same-or-cheaper alternatives that cut sugar and CO₂ in your basket."],
+          ].map(([n, t, d]) => (
+            <article className="step glass" key={n}>
+              <span className="step-n">{n}</span>
+              <h3>{t}</h3>
+              <p>{d}</p>
             </article>
           ))}
-        </div>
-      </section>
-
-      {result && (
-        <section className="results" id="results" aria-live="polite">
-          <div className="card-box">
-            <h3>{result.store ?? "Your basket"}</h3>
-            <p>{result.summary}</p>
-            <div className="stats">
-              <div><b>{result.totals.avg_health_score ?? "–"}</b><span>health /100</span></div>
-              <div><b>{result.totals.co2_kg}</b><span>kg CO₂</span></div>
-              <div><b>{result.totals.ultra_processed_count}</b><span>ultra-processed</span></div>
-            </div>
-          </div>
-
-          <div className="card-box">
-            <h3>Items</h3>
-            <ul className="list">
-              {result.items.map((i, idx) => (
-                <li key={idx}>
-                  <span>{i.name}</span>
-                  <span>{i.price} · health {i.health_score} · {i.co2_kg} kg CO₂</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="card-box">
-            <h3>Swaps</h3>
-            {result.swaps.length === 0 && <p className="muted">No same-or-cheaper swaps found for this basket.</p>}
-            <ul className="list">
-              {result.swaps.map((s, idx) => (
-                <li key={idx}>
-                  <span>{s.from} → {s.to}</span>
-                  <span>−{s.co2_saved_kg} kg CO₂ · {s.sugar_g_saved} g sugar · price {s.price_delta > 0 ? "+" : ""}{s.price_delta}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="muted small">Estimates use Open Food Facts (per 100 g) and rough category CO₂ factors. Not exact.</p>
-          </div>
-          <p className="muted small">Basket ID: <code>{result.basket_id}</code></p>
         </section>
-      )}
+
+        {result && (
+          <section id="results" className="results" aria-live="polite">
+            <div className="summary glass">
+              <div className="summary-head">
+                <div>
+                  <p className="eyebrow">Basket report</p>
+                  <h2>{result.store ?? "Your basket"}</h2>
+                  <p className="summary-text">{result.summary}</p>
+                </div>
+                <ScoreRing value={result.totals.avg_health_score} />
+              </div>
+              <div className="stats">
+                <div><b>{result.totals.co2_kg}</b><span>kg CO₂</span></div>
+                <div><b>{result.totals.ultra_processed_count}</b><span>ultra-processed</span></div>
+                <div><b>{result.totals.total_price}</b><span>total price</span></div>
+                <div className="accent"><b>−{result.savings.co2_saved_kg}</b><span>kg CO₂ saveable</span></div>
+              </div>
+            </div>
+
+            <div className="glass">
+              <div className="card-head">
+                <h2>Items <small>{result.items.length}</small></h2>
+                <div className="seg" role="group" aria-label="Filter items">
+                  <button className={filter === "all" ? "on" : ""} onClick={() => setFilter("all")}>All</button>
+                  <button className={filter === "flagged" ? "on" : ""} onClick={() => setFilter("flagged")}>Flagged</button>
+                </div>
+              </div>
+              <ul className="items">
+                {visibleItems.map((i, idx) => (
+                  <li key={idx}>
+                    <div className="item-name">
+                      <span>{i.name}</span>
+                      <small>{i.category}{i.flags.length ? ` · ${i.flags.join(", ").replace(/_/g, " ")}` : ""}</small>
+                    </div>
+                    <span className="item-price">{i.price}</span>
+                    <span className={`chip chip-${healthTone(i.health_score)}`}>{i.health_score}</span>
+                    <span className="item-co2">{i.co2_kg} kg</span>
+                  </li>
+                ))}
+                {visibleItems.length === 0 && <li className="muted">Nothing flagged in this basket.</li>}
+              </ul>
+            </div>
+
+            <div className="glass">
+              <h2>Swaps</h2>
+              {result.swaps.length === 0 ? (
+                <p className="muted">No same-or-cheaper swaps found for this basket.</p>
+              ) : (
+                <div className="swap-grid">
+                  {result.swaps.map((s, idx) => (
+                    <article className="swap" key={idx}>
+                      <div className="swap-pair"><span>{s.from}</span><i aria-hidden="true">→</i><span>{s.to}</span></div>
+                      <div className="swap-meta">
+                        <span className="pill-green">−{s.co2_saved_kg} kg CO₂</span>
+                        <span className="pill-blue">−{s.sugar_g_saved} g sugar</span>
+                        <span className="pill-muted">{s.price_delta > 0 ? "+" : ""}{s.price_delta} price</span>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+              <p className="muted small">Estimates use Open Food Facts (per 100 g) and rough category CO₂ factors. Not exact.</p>
+            </div>
+
+            <p className="muted small center">Basket ID <code>{result.basket_id}</code></p>
+          </section>
+        )}
+
+        <section id="impact" className="impact glass">
+          <div>
+            <p className="eyebrow">Last 7 days</p>
+            <h2>Community impact</h2>
+            <p className="muted">Baskets scanned and the savings they point to.</p>
+          </div>
+          <div className="stats">
+            <div><b>{weekly?.baskets ?? "–"}</b><span>baskets</span></div>
+            <div><b>{weekly?.co2_saved_kg ?? "–"}</b><span>kg CO₂ saveable</span></div>
+            <div><b>{weekly?.sugar_g_saved ?? "–"}</b><span>g sugar</span></div>
+          </div>
+        </section>
+
+        <footer className="footer">
+          <span>GreenPlate · scores are estimates</span>
+          <span>Open Food Facts · Groq · Gemini</span>
+        </footer>
+      </main>
     </>
   );
 }
