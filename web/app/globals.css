@@ -401,3 +401,35 @@ section { scroll-margin-top: 24px; }
   .hero .list a { font-size: 11.5px; }
   .hero .cta { font-size: 26px; }
 }
+
+/* batch scanning */
+.actions.wrap { flex-wrap: wrap; }
+.actions.wrap .btn { flex: 0 0 auto; padding: 0 18px; }
+.thumbs { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.thumb { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; aspect-ratio: 3 / 4; background: #111; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; filter: grayscale(1); display: block; }
+.thumb-badge { position: absolute; left: 6px; bottom: 6px; font-size: 11px; padding: 2px 7px; border-radius: 999px; background: #000; border: 1px solid var(--line); }
+.thumb.done .thumb-badge { background: #fff; color: #000; }
+.thumb.error .thumb-badge { border-color: #fff; }
+.thumb.scanning .thumb-badge { background: #8a8a8a; color: #000; }
+.thumb-x { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: #000; color: #fff; cursor: pointer; line-height: 1; }
+.receipts { list-style: none; margin: 0; padding: 0; }
+.receipts > li { border-bottom: 1px solid var(--line); }
+.receipts > li:last-child { border-bottom: 0; }
+.receipts summary { display: grid; grid-template-columns: 52px 1fr auto; gap: 14px; align-items: center; padding: 12px 2px; cursor: pointer; list-style: none; }
+.receipts summary::-webkit-details-marker { display: none; }
+.receipts summary img { width: 52px; height: 66px; object-fit: cover; filter: grayscale(1); border-radius: 4px; }
+.r-name { display: grid; min-width: 0; }
+.r-name small { color: var(--dim); }
+.receipts details[open] summary { padding-bottom: 6px; }
+.receipts details > *:not(summary) { margin-left: 66px; }
+.r-sum { margin: 4px 0 10px; }
+table.mini { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 10px; }
+table.mini th, table.mini td { text-align: left; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+table.mini th { color: var(--dim); font-weight: 400; font-size: 12px; }
+.swap-lines { margin: 0 0 12px; padding-left: 18px; color: var(--dim); font-size: 14px; }
+.errors { margin: 0; padding-left: 18px; font-size: 14px; }
+.errors li { margin-bottom: 6px; }
+@media (max-width: 599px) {
+  .receipts details > *:not(summary) { margin-left: 0; }
+}

@@ -6,6 +6,7 @@ import LiquidHero from "../components/LiquidHero";
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 const MAX_MB = 8;
 const ACCEPTED = ["image/jpeg", "image/png", "image/webp"];
+const MAX_PHOTOS = 30;
 const SCAN_STEPS = ["Reading receipt", "Looking up products", "Scoring basket", "Finding swaps"];
 
 type Item = { name: string; price: number; category: string; co2_kg: number; sugar_g: number; health_score: number; flags: string[] };
@@ -105,76 +106,127 @@ function CameraCapture({ onCapture, onClose }: { onCapture: (f: File) => void; o
   );
 }
 
+type Entry = {
+  id: string;
+  name: string;
+  url: string;
+  file: File;
+  status: "queued" | "scanning" | "done" | "error";
+  result?: Result;
+  error?: string;
+};
+
+let uid = 0;
+
+function extractError(data: unknown, fallback: string) {
+  const d = (data as { detail?: unknown })?.detail;
+  return typeof d === "string" ? d : fallback;
+}
+
 export default function Home() {
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [step, setStep] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [filter, setFilter] = useState<"all" | "flagged">("all");
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [weekly, setWeekly] = useState<Weekly | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const [camOpen, setCamOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const entriesRef = useRef<Entry[]>([]);
+  entriesRef.current = entries;
 
   useEffect(() => {
     fetch(`${API_URL}/health`).then((r) => setApiOnline(r.ok)).catch(() => setApiOnline(false));
     fetch(`${API_URL}/impact/weekly`).then((r) => (r.ok ? r.json() : null)).then((d) => d && setWeekly(d)).catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (!loading) return;
-    setStep(0);
-    const t = setInterval(() => setStep((s) => Math.min(s + 1, SCAN_STEPS.length - 1)), 4000);
-    return () => clearInterval(t);
-  }, [loading]);
+  // free object URLs when the component unmounts
+  useEffect(() => () => entriesRef.current.forEach((e) => URL.revokeObjectURL(e.url)), []);
 
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-
-  function choose(f: File | null) {
-    setError(null);
-    setResult(null);
-    if (!f) return;
-    if (!ACCEPTED.includes(f.type)) return setError("Please choose a JPEG, PNG or WebP photo.");
-    if (f.size > MAX_MB * 1024 * 1024) return setError(`Photo must be under ${MAX_MB} MB.`);
-    setFile(f);
-    setPreview(URL.createObjectURL(f));
+  function addFiles(list: FileList | File[]) {
+    const files = Array.from(list);
+    const problems: string[] = [];
+    const fresh: Entry[] = [];
+    for (const f of files) {
+      if (entriesRef.current.length + fresh.length >= MAX_PHOTOS) {
+        problems.push(`Limit is ${MAX_PHOTOS} photos at a time.`);
+        break;
+      }
+      if (!ACCEPTED.includes(f.type)) { problems.push(`${f.name}: use JPEG, PNG or WebP.`); continue; }
+      if (f.size > MAX_MB * 1024 * 1024) { problems.push(`${f.name}: over ${MAX_MB} MB.`); continue; }
+      fresh.push({ id: String(++uid), name: f.name, url: URL.createObjectURL(f), file: f, status: "queued" });
+    }
+    if (fresh.length) setEntries((prev) => [...prev, ...fresh]);
+    setNotice(problems.length ? problems.join(" ") : null);
   }
 
-  async function onScan() {
-    if (!file) return;
-    setLoading(true);
-    setError(null);
+  function removeEntry(id: string) {
+    setEntries((prev) => {
+      const e = prev.find((x) => x.id === id);
+      if (e) URL.revokeObjectURL(e.url);
+      return prev.filter((x) => x.id !== id);
+    });
+  }
+
+  function clearAll() {
+    entriesRef.current.forEach((e) => URL.revokeObjectURL(e.url));
+    setEntries([]);
+    setProgress(null);
+    setNotice(null);
+  }
+
+  function setStatus(id: string, patch: Partial<Entry>) {
+    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+  }
+
+  async function scanOne(e: Entry): Promise<void> {
+    setStatus(e.id, { status: "scanning", error: undefined });
     try {
       const body = new FormData();
-      body.append("file", file);
+      body.append("file", e.file);
       const res = await fetch(`${API_URL}/scan`, { method: "POST", body });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail ?? `Server error ${res.status}`);
-      }
-      setResult(await res.json());
-      setTimeout(() => document.getElementById("results")?.scrollIntoView({ behavior: "smooth" }), 50);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(extractError(data, `Server error ${res.status}`));
+      setStatus(e.id, { status: "done", result: data as Result });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
-    } finally {
-      setLoading(false);
+      setStatus(e.id, { status: "error", error: err instanceof Error ? err.message : "Something went wrong." });
     }
   }
+
+  async function scanPending(onlyFailed = false) {
+    const queue = entriesRef.current.filter((e) => (onlyFailed ? e.status === "error" : e.status !== "done"));
+    if (!queue.length || running) return;
+    setRunning(true);
+    setNotice(null);
+    setProgress({ done: 0, total: queue.length });
+    for (let i = 0; i < queue.length; i++) {
+      await scanOne(queue[i]);
+      setProgress({ done: i + 1, total: queue.length });
+    }
+    setRunning(false);
+  }
+
+  const done = entries.filter((e) => e.status === "done" && e.result);
+  const totals = useMemo(() => {
+    const rs = done.map((e) => e.result!);
+    const items = rs.reduce((n, r) => n + r.items.length, 0);
+    const price = rs.reduce((n, r) => n + r.totals.total_price, 0);
+    const co2 = rs.reduce((n, r) => n + r.totals.co2_kg, 0);
+    const saved = rs.reduce((n, r) => n + r.savings.co2_saved_kg, 0);
+    const sugar = rs.reduce((n, r) => n + r.savings.sugar_g_saved, 0);
+    const scores = rs.map((r) => r.totals.avg_health_score).filter((v): v is number => v != null);
+    const health = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+    return { receipts: rs.length, items, price: Math.round(price * 100) / 100, co2: Math.round(co2 * 100) / 100, saved: Math.round(saved * 100) / 100, sugar: Math.round(sugar * 10) / 10, health };
+  }, [done]);
+
+  const pendingCount = entries.filter((e) => e.status !== "done").length;
+  const failedCount = entries.filter((e) => e.status === "error").length;
 
   function openPicker() {
     document.getElementById("scan")?.scrollIntoView({ behavior: "smooth" });
     setTimeout(() => inputRef.current?.click(), 450);
   }
-
-  const visibleItems = useMemo(() => {
-    if (!result) return [];
-    return filter === "flagged"
-      ? result.items.filter((i) => i.flags.length > 0 || tone(i.health_score) === "bad")
-      : result.items;
-  }, [result, filter]);
 
   return (
     <main id="top">
@@ -183,58 +235,150 @@ export default function Home() {
       <div className="page">
         <section id="scan" className="scan-section">
           <p className="eyebrow">01 · Scan</p>
-          <h2>Add your receipt</h2>
-          <div className="scanner">
-            <label
-              className={`drop ${dragging ? "dragging" : ""} ${preview ? "has-image" : ""}`}
-              onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => { e.preventDefault(); setDragging(false); choose(e.dataTransfer.files[0] ?? null); }}
-            >
-              <input
-                ref={inputRef}
-                id="file-input"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                capture="environment"
-                onChange={(e) => choose(e.target.files?.[0] ?? null)}
-                hidden
-              />
-              {preview ? (
-                <img src={preview} alt="Receipt preview" />
-              ) : (
-                <span className="drop-empty">
-                  <b>Drop a receipt here</b>
-                  <small>or click to choose · JPEG, PNG, WebP · up to {MAX_MB} MB</small>
-                </span>
-              )}
-            </label>
+          <h2>Add your receipts</h2>
+          <p className="muted small">Select one or many photos. They're scanned one by one, and the results appear below.</p>
 
-            <div className="actions">
-              {!loading && (
-                <button className="btn ghost" onClick={() => setCamOpen(true)}>Use camera</button>
-              )}
-              {preview && !loading && (
-                <button className="btn ghost" onClick={() => inputRef.current?.click()}>Change photo</button>
-              )}
-              <button className="btn primary" onClick={onScan} disabled={!file || loading}>
-                {loading ? "Scanning…" : "Scan receipt"}
-              </button>
+          <label
+            className={`drop ${dragging ? "dragging" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
+          >
+            <input
+              ref={inputRef}
+              id="file-input"
+              type="file"
+              multiple
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }}
+              hidden
+            />
+            <span className="drop-empty">
+              <b>Drop receipts here</b>
+              <small>or click to choose · up to {MAX_PHOTOS} photos · JPEG, PNG, WebP · {MAX_MB} MB each</small>
+            </span>
+          </label>
+
+          <div className="actions wrap">
+            <button className="btn ghost" onClick={() => setCamOpen(true)} disabled={running}>Use camera</button>
+            <button className="btn ghost" onClick={() => inputRef.current?.click()} disabled={running}>Add photos</button>
+            <button className="btn primary" onClick={() => scanPending(false)} disabled={running || pendingCount === 0}>
+              {running ? "Scanning…" : `Scan ${pendingCount || ""} ${pendingCount === 1 ? "receipt" : "receipts"}`.replace("  ", " ")}
+            </button>
+            {failedCount > 0 && !running && (
+              <button className="btn ghost" onClick={() => scanPending(true)}>Retry {failedCount} failed</button>
+            )}
+            {entries.length > 0 && !running && (
+              <button className="btn ghost" onClick={clearAll}>Clear all</button>
+            )}
+          </div>
+
+          {progress && running && (
+            <div className="progress" aria-live="polite">
+              <div className="bar"><span style={{ width: `${(progress.done / progress.total) * 100}%` }} /></div>
+              <p>Scanning {Math.min(progress.done + 1, progress.total)} of {progress.total}… each receipt takes about 10–30 seconds.</p>
+            </div>
+          )}
+          {notice && <p className="error" role="alert">{notice}</p>}
+
+          {entries.length > 0 && (
+            <ul className="thumbs">
+              {entries.map((e) => (
+                <li key={e.id} className={`thumb ${e.status}`}>
+                  <img src={e.url} alt={e.name} />
+                  <span className="thumb-badge">
+                    {e.status === "queued" && "Queued"}
+                    {e.status === "scanning" && "Scanning"}
+                    {e.status === "done" && "Done"}
+                    {e.status === "error" && "Failed"}
+                  </span>
+                  {!running && (
+                    <button className="thumb-x" aria-label={`Remove ${e.name}`} onClick={() => removeEntry(e.id)}>×</button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {done.length > 0 && (
+          <section id="results" className="results" aria-live="polite">
+            <div className="card summary">
+              <p className="eyebrow">Combined report · {totals.receipts} receipt{totals.receipts === 1 ? "" : "s"}</p>
+              <div className="summary-head">
+                <div>
+                  <h2>Your baskets</h2>
+                  <p className="muted">Totals across every receipt you scanned.</p>
+                </div>
+                <ScoreRing value={totals.health} />
+              </div>
+              <div className="stats">
+                <div><b>{totals.items}</b><span>items</span></div>
+                <div><b>{totals.price}</b><span>total spent</span></div>
+                <div><b>{totals.co2}</b><span>kg CO₂</span></div>
+                <div className="accent"><b>−{totals.saved}</b><span>kg CO₂ saveable</span></div>
+              </div>
             </div>
 
-            {loading && (
-              <div className="progress" aria-live="polite">
-                <div className="bar"><span /></div>
-                <p>{SCAN_STEPS[step]}… the first request after a quiet spell can take a minute.</p>
-              </div>
-            )}
-            {error && <p className="error" role="alert">{error}</p>}
-          </div>
-        </section>
+            <div className="card">
+              <h2>Receipts</h2>
+              <ul className="receipts">
+                {done.map((e) => (
+                  <li key={e.id}>
+                    <details>
+                      <summary>
+                        <img src={e.url} alt="" />
+                        <span className="r-name">
+                          <b>{e.result!.store ?? e.name}</b>
+                          <small>{e.result!.items.length} items · {e.result!.totals.total_price} total</small>
+                        </span>
+                        <span className={`chip chip-${tone(e.result!.totals.avg_health_score)}`}>
+                          {e.result!.totals.avg_health_score ?? "–"}
+                        </span>
+                      </summary>
+                      <p className="muted small r-sum">{e.result!.summary}</p>
+                      <table className="mini">
+                        <thead><tr><th>Item</th><th>Price</th><th>Health</th><th>CO₂ kg</th></tr></thead>
+                        <tbody>
+                          {e.result!.items.map((i, idx) => (
+                            <tr key={idx}>
+                              <td>{i.name}</td><td>{i.price}</td>
+                              <td><span className={`chip chip-${tone(i.health_score)}`}>{i.health_score}</span></td>
+                              <td>{i.co2_kg}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {e.result!.swaps.length > 0 && (
+                        <ul className="swap-lines">
+                          {e.result!.swaps.map((s, idx) => (
+                            <li key={idx}>{s.from} → {s.to} · −{s.co2_saved_kg} kg CO₂ · −{s.sugar_g_saved} g sugar</li>
+                          ))}
+                        </ul>
+                      )}
+                    </details>
+                  </li>
+                ))}
+              </ul>
+              <p className="muted small">Estimates use Open Food Facts (per 100 g) and rough category CO₂ factors. Not exact.</p>
+            </div>
+          </section>
+        )}
+
+        {entries.some((e) => e.status === "error") && (
+          <section className="card">
+            <h2>Failed receipts</h2>
+            <ul className="errors">
+              {entries.filter((e) => e.status === "error").map((e) => (
+                <li key={e.id}><b>{e.name}</b> · {e.error}</li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <section id="how" className="how">
           {[
-            ["01", "Scan", "Snap or upload a receipt. Each food line is read automatically."],
+            ["01", "Scan", "Add one or many receipt photos, or use the camera. Each food line is read automatically."],
             ["02", "Score", "Health and carbon per product, from Open Food Facts nutrition data."],
             ["03", "Swap", "Same-or-cheaper alternatives that cut sugar and CO₂ in your basket."],
           ].map(([n, t, d]) => (
@@ -245,74 +389,6 @@ export default function Home() {
             </article>
           ))}
         </section>
-
-        {result && (
-          <section id="results" className="results" aria-live="polite">
-            <div className="card summary">
-              <div className="summary-head">
-                <div>
-                  <p className="eyebrow">Basket report</p>
-                  <h2>{result.store ?? "Your basket"}</h2>
-                  <p className="muted">{result.summary}</p>
-                </div>
-                <ScoreRing value={result.totals.avg_health_score} />
-              </div>
-              <div className="stats">
-                <div><b>{result.totals.co2_kg}</b><span>kg CO₂</span></div>
-                <div><b>{result.totals.ultra_processed_count}</b><span>ultra-processed</span></div>
-                <div><b>{result.totals.total_price}</b><span>total price</span></div>
-                <div className="accent"><b>−{result.savings.co2_saved_kg}</b><span>kg CO₂ saveable</span></div>
-              </div>
-            </div>
-
-            <div className="card">
-              <div className="card-head">
-                <h2>Items <small>{result.items.length}</small></h2>
-                <div className="seg" role="group" aria-label="Filter items">
-                  <button className={filter === "all" ? "on" : ""} onClick={() => setFilter("all")}>All</button>
-                  <button className={filter === "flagged" ? "on" : ""} onClick={() => setFilter("flagged")}>Flagged</button>
-                </div>
-              </div>
-              <ul className="items">
-                {visibleItems.map((i, idx) => (
-                  <li key={idx}>
-                    <div className="item-name">
-                      <span>{i.name}</span>
-                      <small>{i.category}{i.flags.length ? ` · ${i.flags.join(", ").replace(/_/g, " ")}` : ""}</small>
-                    </div>
-                    <span className="item-price">{i.price}</span>
-                    <span className={`chip chip-${tone(i.health_score)}`}>{i.health_score}</span>
-                    <span className="item-co2">{i.co2_kg} kg</span>
-                  </li>
-                ))}
-                {visibleItems.length === 0 && <li className="muted">Nothing flagged in this basket.</li>}
-              </ul>
-            </div>
-
-            <div className="card" id="swaps">
-              <h2>Swaps</h2>
-              {result.swaps.length === 0 ? (
-                <p className="muted">No same-or-cheaper swaps found for this basket.</p>
-              ) : (
-                <div className="swap-grid">
-                  {result.swaps.map((s, idx) => (
-                    <article className="swap" key={idx}>
-                      <div className="swap-pair"><span>{s.from}</span><i aria-hidden="true">→</i><span>{s.to}</span></div>
-                      <div className="swap-meta">
-                        <span className="pill">−{s.co2_saved_kg} kg CO₂</span>
-                        <span className="pill">−{s.sugar_g_saved} g sugar</span>
-                        <span className="pill muted-pill">{s.price_delta > 0 ? "+" : ""}{s.price_delta} price</span>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              )}
-              <p className="muted small">Estimates use Open Food Facts (per 100 g) and rough category CO₂ factors. Not exact.</p>
-            </div>
-
-            <p className="muted small center">Basket ID <code>{result.basket_id}</code></p>
-          </section>
-        )}
 
         <section id="scoring" className="scoring card">
           <p className="eyebrow">How we score</p>
@@ -346,7 +422,7 @@ export default function Home() {
       {camOpen && (
         <CameraCapture
           onClose={() => setCamOpen(false)}
-          onCapture={(f) => { setCamOpen(false); choose(f); }}
+          onCapture={(f) => { setCamOpen(false); addFiles([f]); }}
         />
       )}
     </main>
