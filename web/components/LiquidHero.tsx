@@ -131,8 +131,9 @@ function startGL(
   onFirstFrame: () => void,
   onLost: () => void,
 ): Ctrl | null {
-  const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, premultipliedAlpha: false });
-  if (!gl) return null;
+  const ctx = canvas.getContext("webgl2", { alpha: false, antialias: false, premultipliedAlpha: false });
+  if (!ctx) return null;
+  const gl: WebGL2RenderingContext = ctx;
   const hasFloat = !!gl.getExtension("EXT_color_buffer_float");
 
   let rp: WebGLProgram, sp: WebGLProgram, buf: WebGLBuffer;
